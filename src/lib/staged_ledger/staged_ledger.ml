@@ -3376,17 +3376,12 @@ let%test_module "staged ledger tests" =
             , false )
         | Some (_, _) ->
             ( compute_statuses ~ledger ~coinbase_amount ~global_slot
-                ( { completed_works = List.take completed_works job_count1
+                ( { completed_works
                   ; commands = List.take txns slots
-                  ; coinbase = Zero
+                  ; coinbase = One None
                   ; internal_command_statuses = []
                   }
-                , Some
-                    { completed_works = List.drop completed_works job_count1
-                    ; commands = []
-                    ; coinbase = One None
-                    ; internal_command_statuses = []
-                    } )
+                , None )
             , true )
       in
       let spanned = ref false in
@@ -3553,9 +3548,7 @@ let%test_module "staged ledger tests" =
               with
               | Error
                   (Sl.Staged_ledger_error.Pre_diff
-                    (Coinbase_error
-                      "Coinbase in the first pre-diff, but there is a second" )
-                    ) ->
+                    (Coinbase_error "There is a second pre-diff") ) ->
                   ()
               | Error err ->
                   failwithf
@@ -3628,9 +3621,7 @@ let%test_module "staged ledger tests" =
               with
               | Error
                   (Sl.Staged_ledger_error.Pre_diff
-                    (Coinbase_error
-                      "Coinbase in the first pre-diff, but there is a second" )
-                    ) ->
+                    (Coinbase_error "There is a second pre-diff") ) ->
                   ()
               | Error err ->
                   failwithf
