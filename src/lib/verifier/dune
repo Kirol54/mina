@@ -8,11 +8,16 @@
   async_unix
   base
   base.caml
+  base64
   bin_prot.shape
+  cohttp
+  cohttp-async
   core
   core_kernel
   rpc_parallel
   sexplib0
+  uri
+  yojson
   ;; local libraries
   blockchain_snark
   child_processes

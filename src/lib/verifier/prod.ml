@@ -15,7 +15,10 @@ type ledger_proof = Ledger_proof.t
 module Processor = struct
   let verify_commands ~signature_kind
       (cs : User_command.Verifiable.Serializable.t With_status.t list) =
-    let results = List.map cs ~f:(Common.check ~signature_kind) in
+    let%bind results =
+      Deferred.List.map ~how:`Parallel cs
+        ~f:(Common.check_with_delegates ~signature_kind)
+    in
     let to_verify =
       List.concat_map
         ~f:(function Ok (`Assuming xs) -> xs | Error _ -> [])
@@ -168,9 +171,8 @@ module Worker_state = struct
         Deferred.return
         @@ ( module struct
              let verify_commands tagged_commands =
-               List.map tagged_commands
-                 ~f:(Fn.compose f (Common.check ~signature_kind))
-               |> Deferred.return
+               Deferred.List.map ~how:`Parallel tagged_commands ~f:(fun cmd ->
+                   Common.check_with_delegates ~signature_kind cmd >>| f )
 
              let verify_blockchain_snarks _ = Deferred.return (Ok ())
 
@@ -330,6 +332,7 @@ module Worker = struct
         if enable_internal_tracing then
           don't_wait_for @@ Internal_tracing.toggle ~commit_id ~logger `Enabled ;
         [%log info] "Verifier started" ;
+        Zkvm_delegate.check_config ~logger ~process:"verifier" ;
         Worker_state.create
           { conf_dir
           ; enable_internal_tracing
@@ -361,6 +364,9 @@ type t = { worker : worker Ivar.t ref; logger : Logger.t }
 let create ~logger ?(enable_internal_tracing = false) ?internal_trace_filename
     ~proof_level ~pids ~conf_dir ~commit_id ~blockchain_verification_key
     ~transaction_verification_key ~signature_kind () : t Deferred.t =
+  (* Fails here, in the daemon, on a malformed zkVM configuration; the worker
+     inherits the same environment. *)
+  Zkvm_delegate.check_config ~logger ~process:"daemon" ;
   let on_failure err =
     [%log error] "Verifier process failed with error $err"
       ~metadata:[ ("err", Error_json.error_to_yojson err) ] ;

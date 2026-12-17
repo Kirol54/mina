@@ -20,9 +20,10 @@ let invalid_to_error = Common.invalid_to_error
 
 type ledger_proof = Ledger_proof.t
 
-let create ~logger:_ ?enable_internal_tracing:_ ?internal_trace_filename:_
+let create ~logger ?enable_internal_tracing:_ ?internal_trace_filename:_
     ~proof_level ~pids:_ ~conf_dir:_ ~commit_id:_ ~blockchain_verification_key
     ~transaction_verification_key ~signature_kind () =
+  Zkvm_delegate.check_config ~logger ~process:"dummy verifier" ;
   let verify_blockchain_snarks chains =
     match proof_level with
     | Genesis_constants.Proof_level.Full ->
@@ -94,19 +95,21 @@ let verify_commands { proof_level; signature_kind; _ }
         | Ok (`Assuming _) ->
             valid cmd
       in
-      let f cmd = convert_check_res cmd (Common.check ~signature_kind cmd) in
-      List.map cs ~f |> Deferred.Or_error.return
+      let f cmd =
+        Deferred.map ~f:(convert_check_res cmd)
+          (Common.check_with_delegates ~signature_kind cmd)
+      in
+      Deferred.List.map ~how:`Parallel cs ~f |> Deferred.map ~f:Or_error.return
   | Full ->
       let read_proof (vk, stmt, proof) =
         (vk, stmt, Proof_cache_tag.read_proof_from_disk proof)
       in
       let read_proofs (`Assuming ls) = `Assuming (List.map ~f:read_proof ls) in
-      let results =
-        List.map cs
-          ~f:
-            (Fn.compose
-               (Result.map ~f:read_proofs)
-               (Common.check ~signature_kind) )
+      let%bind.Deferred results =
+        Deferred.List.map ~how:`Parallel cs ~f:(fun cmd ->
+            Deferred.map
+              ~f:(Result.map ~f:read_proofs)
+              (Common.check_with_delegates ~signature_kind cmd) )
       in
       let to_verify =
         List.concat_map

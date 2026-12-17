@@ -82,6 +82,38 @@ let collect_vk_assumptions zkapp_command =
      .to_zkapp_command_with_hashes_list
   |> List.fold_result ~f:collect_vk_assumption' ~init:[]
 
+(* The proof-authorized account updates whose account verification key is a
+   delegate key (see [Zkvm_delegate]), with the body and zkApp statement the
+   sidecar needs. Called after [collect_vk_assumptions] has succeeded, so the
+   update's verification-key hash is the account's. *)
+let collect_delegate_updates ~is_delegate zkapp_command =
+  zkapp_command.Zkapp_command.Poly.account_updates
+  |> Zkapp_statement.zkapp_statements_of_forest'
+  |> Zkapp_command.Call_forest.With_hashes_and_data
+     .to_zkapp_command_with_hashes_list
+  |> List.filter_map
+       ~f:(fun
+            ( ( (p :
+                  ( Account_update.Body.t
+                  , _ Control.Poly.t
+                  , _ )
+                  Account_update.Poly.t )
+              , ( (vk_opt :
+                    ( Side_loaded_verification_key.t
+                    , Pasta_bindings.Fp.t )
+                    With_hash.t
+                    option )
+                , (stmt : Zkapp_statement.t) ) )
+            , _ )
+          ->
+         match (p.authorization, p.body.authorization_kind, vk_opt) with
+         | Proof _, Proof vk_hash, Some vk
+           when Snark_params.Tick.Field.equal vk_hash (With_hash.hash vk)
+                && is_delegate vk_hash ->
+             Some (p.body, stmt)
+         | _ ->
+             None )
+
 let check_signatures_of_zkapp_command ~signature_kind
     (zkapp_command : _ Zkapp_command.Poly.t) : (unit, invalid) Result.t =
   let account_updates_hash =
@@ -151,6 +183,36 @@ let check ~signature_kind (cmd : _ With_status.t) :
       in
       let%map.Result assuming = collect_vk_assumptions verifiable in
       `Assuming assuming
+
+(** [check], then, when the zkVM delegate check is configured, the sidecar's
+    verdict on every delegate update of an applied zkApp command. A rejection
+    makes the command [`Invalid_proof]. Without configuration this is
+    [check]. *)
+let check_with_delegates ~signature_kind (cmd : _ With_status.t) :
+    ([ `Assuming of _ list ], invalid) Result.t Async_kernel.Deferred.t =
+  let result = check ~signature_kind cmd in
+  match (result, Lazy.force Zkvm_delegate.config, cmd) with
+  | ( Ok _
+    , Some config
+    , { With_status.data = User_command.Zkapp_command verifiable
+      ; status = Applied
+      } ) -> (
+      match
+        collect_delegate_updates
+          ~is_delegate:(Zkvm_delegate.is_delegate config)
+          verifiable
+      with
+      | [] ->
+          Async_kernel.Deferred.return result
+      | updates -> (
+          let open Async_kernel.Deferred.Let_syntax in
+          match%map Zkvm_delegate.verify config updates with
+          | Ok () ->
+              result
+          | Error err ->
+              Error (`Invalid_proof err) ) )
+  | _ ->
+      Async_kernel.Deferred.return result
 
 (** Verifies a command that is being held in mempool.
   * Function only assumes that `User_command.t` is held in the mempool,
