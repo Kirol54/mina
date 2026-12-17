@@ -41,12 +41,10 @@ module Impl = struct
         | No_check ->
             No_check
       in
+      let logger = Logger.create () in
+      Zkvm_delegate_job.check_config ~logger ;
       Deferred.return
-        { proof_level_snark
-        ; proof_cache_db
-        ; logger = Logger.create ()
-        ; signature_kind
-        }
+        { proof_level_snark; proof_cache_db; logger; signature_kind }
 
     let worker_wait_time = 5.
   end
@@ -122,6 +120,19 @@ module Impl = struct
           ~metadata ;
         Error e
 
+  (* One zkApp command segment. A [Proved] segment of a zkVM delegate update
+     first goes through [Zkvm_delegate_job.check], a placeholder for
+     in-circuit verification of the zkVM proof (not a security check). *)
+  let segment_snark ?witnesses_specs_stmts ~(m : (module Worker_state.S))
+      ~logger ~statement ~spec ~sok_digest ~witness () =
+    let open Deferred.Or_error.Let_syntax in
+    let (module M) = m in
+    let%bind () = Zkvm_delegate_job.check ~logger ~spec witness in
+    log_subzkapp_base_snark ?witnesses_specs_stmts ~logger ~statement ~spec
+      ~sok_digest
+      (M.of_zkapp_command_segment_exn ~witness)
+      ()
+
   let measure_runtime ~logger ~(spec_json : (string * Yojson.Safe.t) Lazy.t) k =
     let start = Time.now () in
     match%map.Async.Deferred Monitor.try_with_join_or_error ~here:[%here] k with
@@ -157,20 +168,16 @@ module Impl = struct
             match Mina_stdlib.Nonempty_list.uncons witnesses_specs_stmts with
             | (witness, spec, statement), rest ->
                 let%bind (p1 : Ledger_proof.t) =
-                  log_subzkapp_base_snark ~witnesses_specs_stmts ~logger
-                    ~statement ~spec ~sok_digest
-                    (M.of_zkapp_command_segment_exn ~witness)
-                    ()
+                  segment_snark ~witnesses_specs_stmts ~m ~logger ~statement
+                    ~spec ~sok_digest ~witness ()
                 in
                 let%bind (p : Ledger_proof.t) =
                   Deferred.List.fold ~init:(Ok p1) rest
                     ~f:(fun acc (witness, spec, statement) ->
                       let%bind (prev : Ledger_proof.t) = Deferred.return acc in
                       let%bind (curr : Ledger_proof.t) =
-                        log_subzkapp_base_snark ~witnesses_specs_stmts ~logger
-                          ~statement ~spec ~sok_digest
-                          (M.of_zkapp_command_segment_exn ~witness)
-                          ()
+                        segment_snark ~witnesses_specs_stmts ~m ~logger
+                          ~statement ~spec ~sok_digest ~witness ()
                       in
                       log_subzkapp_merge_snark ~witnesses_specs_stmts ~m ~logger
                         ~sok_digest prev curr () )
@@ -323,9 +330,8 @@ module Impl = struct
             in
 
             let%map proof, elapsed =
-              log_subzkapp_base_snark ~logger ~statement ~spec:segment_spec
-                ~sok_digest
-                (M.of_zkapp_command_segment_exn ~witness)
+              segment_snark ~m ~logger ~statement ~spec:segment_spec ~sok_digest
+                ~witness
               |> measure_runtime ~logger
                    ~spec_json:
                      ( lazy

@@ -2,6 +2,7 @@ module Common = Common
 module Failure = Verification_failure
 module Prod = Prod
 module Dummy = Dummy
+module Zkvm_delegate = Zkvm_delegate
 
 let m =
   if Base__Import.am_testing then

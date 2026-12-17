@@ -40,12 +40,15 @@
   one_or_two
   perf_histograms
   signature_lib
+  snark_params
   snark_work_lib
   work_partitioner
   transaction_protocol_state
   transaction_snark
   transaction_snark_work
-  transaction_witness)
+  transaction_witness
+  verifier
+  with_hash)
  (preprocess
   (pps
    mina_ppx.no_pipebang

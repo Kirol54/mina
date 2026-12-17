@@ -6,6 +6,10 @@ module Dummy : module type of Dummy
 
 module Prod : module type of Prod
 
+(** The zkVM delegate check's configuration and sidecar call, also used by
+    the snark worker. *)
+module Zkvm_delegate : module type of Zkvm_delegate
+
 include Verifier_intf.S with type ledger_proof = Ledger_proof.t
 
 val get_verification_keys_eagerly :
