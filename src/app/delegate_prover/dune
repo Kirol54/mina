@@ -1,0 +1,24 @@
+(executable
+ (name delegate_prover)
+ (libraries
+  ;; opam libraries
+  async
+  async_kernel
+  async_unix
+  base64
+  cohttp
+  cohttp-async
+  core
+  core_kernel
+  uri
+  yojson
+  ;; local libraries
+  mina_base
+  pickles
+  pickles_types
+  snark_params
+  zkapps_examples)
+ (instrumentation
+  (backend bisect_ppx))
+ (preprocess
+  (pps mina_ppx)))
